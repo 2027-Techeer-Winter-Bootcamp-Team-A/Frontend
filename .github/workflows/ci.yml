@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  attribution-guard:
+    name: AI 표시 검사
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: 커밋과 PR에 AI 도구 표시가 없는지 확인
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          PATTERN='^co-authored-by:.*(claude|anthropic)|generated with.*claude|noreply@anthropic\.com|^claude-session:'
+          if [ "$EVENT" = "pull_request" ]; then
+            TEXT="$(git log --format=%B "origin/$BASE_REF..$HEAD_SHA")"
+            TEXT="$TEXT"$'\n'"$PR_TITLE"$'\n'"$PR_BODY"
+          else
+            TEXT="$(git log -1 --format=%B "$HEAD_SHA")"
+          fi
+          if printf '%s\n' "$TEXT" | grep -inE "$PATTERN"; then
+            echo "::error::커밋 메시지나 PR 본문에 AI 도구 표시가 있습니다. 지운 뒤 다시 올려 주세요."
+            exit 1
+          fi
+          echo "AI 도구 표시 없음"
+
+  build:
+    name: 빌드 · 테스트
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Node 프로젝트가 있는지 확인
+        id: check
+        run: |
+          if [ -f package.json ]; then echo "has_node=true" >> "$GITHUB_OUTPUT"; else echo "package.json이 아직 없어서 건너뜀"; fi
+      - uses: actions/setup-node@v6
+        if: steps.check.outputs.has_node == 'true'
+        with:
+          node-version: lts/*
+      - name: 의존성 설치
+        if: steps.check.outputs.has_node == 'true'
+        run: npm ci
+      - name: lint
+        if: steps.check.outputs.has_node == 'true'
+        run: npm run lint --if-present
+      - name: build
+        if: steps.check.outputs.has_node == 'true'
+        run: npm run build --if-present
+      - name: test
+        if: steps.check.outputs.has_node == 'true'
+        run: npm test --if-present
